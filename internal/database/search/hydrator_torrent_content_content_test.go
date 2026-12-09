@@ -25,6 +25,8 @@ func (c dryRunDBContext) Query() *dao.Query { return c.q }
 // Large batches must be split: pgrust refuses the attribute preload's
 // row-IN list from roughly 86 rows, which failed whole processing jobs.
 func TestContentLookupIsChunked(t *testing.T) {
+	t.Parallel()
+
 	mockDB, _, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +41,8 @@ func TestContentLookupIsChunked(t *testing.T) {
 	var mu sync.Mutex
 	var contentQueries []int
 	if err := db.Callback().Query().After("gorm:query").Register("test:record", func(tx *gorm.DB) {
-		if tx.Statement.Table == model.TableNameContent || strings.Contains(tx.Statement.SQL.String(), `FROM "content"`) {
+		sql := tx.Statement.SQL.String()
+		if tx.Statement.Table == model.TableNameContent || strings.Contains(sql, `FROM "content"`) {
 			mu.Lock()
 			contentQueries = append(contentQueries, len(tx.Statement.Vars))
 			mu.Unlock()
@@ -53,7 +56,8 @@ func TestContentLookupIsChunked(t *testing.T) {
 		ids[i] = model.ContentRef{Type: model.ContentTypeMovie, Source: "tmdb", ID: fmt.Sprint(i)}
 	}
 
-	if _, err := (torrentContentContentHydrator{}).GetSubs(context.Background(), dryRunDBContext{q: dao.Use(db)}, ids); err != nil {
+	dbCtx := dryRunDBContext{q: dao.Use(db)}
+	if _, err := (torrentContentContentHydrator{}).GetSubs(context.Background(), dbCtx, ids); err != nil {
 		t.Fatal(err)
 	}
 
