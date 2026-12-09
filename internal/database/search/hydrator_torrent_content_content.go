@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"slices"
 
 	"github.com/bitmagnet-io/bitmagnet/internal/database/query"
 	"github.com/bitmagnet-io/bitmagnet/internal/model"
@@ -20,24 +21,32 @@ func (torrentContentContentHydrator) RootToSubID(root TorrentContentResultItem) 
 	return ref.Val, ref.Valid
 }
 
+// contentLookupChunkSize bounds each content lookup. The attribute preload
+// sends one (type, source, id) row per content, and pgrust's Gravity engine
+// refuses that bitmap scan from roughly 86 rows.
+const contentLookupChunkSize = 50
+
 func (torrentContentContentHydrator) GetSubs(
 	ctx context.Context,
 	dbCtx query.DBContext,
 	ids []model.ContentRef,
 ) ([]model.Content, error) {
-	contentResult, contentErr := search{dbCtx.Query()}.Content(
-		ctx,
-		query.Where(ContentCanonicalIdentifierCriteria(ids...)),
-		ContentDefaultPreload(),
-		ContentDefaultHydrate(),
-	)
-	if contentErr != nil {
-		return nil, contentErr
-	}
+	content := make([]model.Content, 0, len(ids))
 
-	content := make([]model.Content, 0, len(contentResult.Items))
-	for _, c := range contentResult.Items {
-		content = append(content, c.Content)
+	for chunk := range slices.Chunk(ids, contentLookupChunkSize) {
+		contentResult, contentErr := search{dbCtx.Query()}.Content(
+			ctx,
+			query.Where(ContentCanonicalIdentifierCriteria(chunk...)),
+			ContentDefaultPreload(),
+			ContentDefaultHydrate(),
+		)
+		if contentErr != nil {
+			return nil, contentErr
+		}
+
+		for _, c := range contentResult.Items {
+			content = append(content, c.Content)
+		}
 	}
 
 	return content, nil
