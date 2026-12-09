@@ -3,7 +3,6 @@ package processor
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/bitmagnet-io/bitmagnet/internal/blocking"
@@ -28,14 +27,6 @@ type processor struct {
 	runner          classifier.Runner
 	dao             *dao.Query
 	blockingManager blocking.Manager
-}
-
-type MissingHashesError struct {
-	InfoHashes []protocol.ID
-}
-
-func (e MissingHashesError) Error() string {
-	return fmt.Sprintf("missing %d info hashes", len(e.InfoHashes))
 }
 
 func (c processor) Process(ctx context.Context, params MessageParams) error {
@@ -93,12 +84,11 @@ func (c processor) Process(ctx context.Context, params MessageParams) error {
 
 	tagsToAdd := make(map[protocol.ID]map[string]struct{})
 
-	failedHashes := make([]protocol.ID, 0, len(searchResult.MissingInfoHashes))
-	failedHashes = append(failedHashes, searchResult.MissingInfoHashes...)
-
-	if len(failedHashes) > 0 {
-		errs = append(errs, MissingHashesError{InfoHashes: failedHashes})
-	}
+	// Hashes missing from the torrents table were deleted after they were queued
+	// (by a delete action in another job, or by the user). The crawler stores a
+	// torrent and its job in one transaction, so a missing hash never comes back:
+	// there is nothing left to process, and retrying it only fails again.
+	failedHashes := make([]protocol.ID, 0)
 
 	for _, torrent := range searchResult.Torrents {
 		wg.Add(1)
